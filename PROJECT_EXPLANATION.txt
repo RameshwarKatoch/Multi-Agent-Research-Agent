@@ -1,0 +1,580 @@
+================================================================================
+         MULTI-AGENT RESEARCH & WRITING SYSTEM - COMPLETE PROJECT GUIDE
+================================================================================
+
+Created by: Rameshwar Katoch
+College Project - Multi Agent System using LangChain and Groq AI
+
+
+================================================================================
+1. WHAT IS THIS PROJECT?
+================================================================================
+
+This is a Multi-Agent AI System that automatically researches any topic on the
+internet, writes a detailed report about it, reviews the report for quality,
+and then improves it — all by itself using AI.
+
+Think of it like having 5 different AI assistants working together:
+  1. A Searcher   - who searches the internet for information
+  2. A Scraper    - who reads full web pages and extracts useful text
+  3. A Writer     - who writes a proper research report from the collected data
+  4. A Critic     - who reads the report and gives it a score out of 10
+  5. A Reviser    - who fixes the report based on the critic's suggestions
+
+The system keeps improving the report in a loop until the critic gives it a
+good enough score (like 8/10) or until the maximum number of tries is reached.
+
+
+================================================================================
+2. PROJECT FILES - WHAT EACH FILE DOES
+================================================================================
+
+The project has 4 main files:
+
+  Multi agent system/
+  ├── .env                 ---> Stores secret API keys (passwords for AI services)
+  ├── requirements.txt     ---> List of Python libraries needed to run the project
+  ├── tools.py             ---> Contains the web search and web scraping tools
+  ├── agents.py            ---> Contains the AI chains (writer, critic, reviser)
+  ├── main.py              ---> The main file that runs everything step by step
+  └── reports/             ---> Folder where final reports get saved as .md files
+
+
+--------------------------------------------------------------------------------
+2.1  .env (Environment Variables File)
+--------------------------------------------------------------------------------
+
+This file stores our secret API keys. These are like passwords that let us
+use external AI services. We have:
+
+  TAVILY_API_KEY=your_key_here     ---> Key for Tavily (internet search service)
+  GROQ_API_KEY=your_key_here       ---> Key for Groq (runs the Llama AI model)
+
+We NEVER share this file publicly or push it to GitHub.
+The python-dotenv library reads these keys so our code can use them.
+
+
+--------------------------------------------------------------------------------
+2.2  requirements.txt (Dependencies)
+--------------------------------------------------------------------------------
+
+This file lists all the Python packages (libraries) our project needs.
+The important ones are:
+
+  langchain          ---> Framework that helps us build AI applications easily
+  langchain-core     ---> Core building blocks for LangChain (prompts, parsers)
+  langchain-openai   ---> Lets us connect to OpenAI-compatible APIs (like Groq)
+  openai             ---> Official OpenAI Python SDK (used under the hood)
+  tavily-python      ---> Tavily search API client (for internet searches)
+  beautifulsoup4     ---> Library for scraping/reading HTML web pages
+  requests           ---> Library for making HTTP requests to websites
+  python-dotenv      ---> Reads our .env file and loads the API keys
+  rich               ---> Makes terminal/console output look prettier
+
+To install all dependencies, run:
+  pip install -r requirements.txt
+
+
+--------------------------------------------------------------------------------
+2.3  tools.py (Search and Scrape Tools)
+--------------------------------------------------------------------------------
+
+This file defines TWO tools that our system uses to gather information:
+
+TOOL 1: web_search(query)
+  - What it does: Searches the internet using Tavily API
+  - Input: A search query string (like "What is AI")
+  - Output: Returns top 5 results with their Title, URL, and a short snippet
+  - How it works:
+      1. Takes the query from the user
+      2. Sends it to Tavily's search API (like a smarter Google search)
+      3. Gets back results with titles, URLs, and content snippets
+      4. Formats them nicely and returns as a string
+  - Example output:
+      Title: What is AI? | Stanford
+      URL: https://stanford.edu/ai
+      Snippet: AI is a technology that processes information...
+
+TOOL 2: scrape_website(url)
+  - What it does: Opens a web page and extracts the readable text from it
+  - Input: A URL string (like "https://example.com/article")
+  - Output: The clean text content of that web page (up to 3000 characters)
+  - How it works:
+      1. Sends an HTTP request to the URL (pretending to be a Chrome browser)
+      2. Downloads the HTML content of the page
+      3. Uses BeautifulSoup to parse the HTML
+      4. Removes unwanted elements (scripts, styles, navigation menus, etc.)
+      5. Extracts only the readable text
+      6. Returns the first 3000 characters (to avoid using too many AI tokens)
+  - Why we limit to 3000 chars: AI models have a limit on how much text they
+    can process at once (called "context window"). 3000 chars is about 750
+    words which is enough to get the key information from a page.
+
+Both tools use the @tool decorator from LangChain, which makes them callable
+as structured tool functions.
+
+
+--------------------------------------------------------------------------------
+2.4  agents.py (AI Chains - Writer, Critic, Reviser)
+--------------------------------------------------------------------------------
+
+This file sets up the AI brain of our system. It has 4 main components:
+
+COMPONENT 1: LLM (Large Language Model) Setup
+  - We use: Llama 3.3 70B Versatile (a powerful open-source AI model)
+  - Hosted on: Groq Cloud (they run the model for us, very fast)
+  - Connection: We use LangChain's ChatOpenAI class because Groq's API is
+    compatible with OpenAI's format
+  - temperature=0 means the AI gives consistent, factual answers (not creative)
+
+  How the connection works:
+    ChatOpenAI(
+        model="llama-3.3-70b-versatile",    <-- which AI model to use
+        temperature=0,                       <-- 0 = factual, 1 = creative
+        base_url="https://api.groq.com/openai/v1",  <-- Groq's server URL
+        api_key=os.getenv("GROQ_API_KEY")    <-- our secret key from .env
+    )
+
+COMPONENT 2: Writer Chain
+  - Purpose: Takes research data and writes a structured report
+  - Input: topic (string) + research (string of gathered information)
+  - Output: A formatted research report with Introduction, Key Findings,
+            Conclusion, and Sources
+  - How it works (LCEL - LangChain Expression Language):
+      writer_prompt | llm | StrOutputParser()
+      
+      This means:
+      1. writer_prompt  --> Fills in the template with topic and research data
+      2. |              --> Pipes (sends) the result to the next step
+      3. llm            --> The AI model processes it and generates a response
+      4. |              --> Pipes the AI's response to the next step
+      5. StrOutputParser --> Converts the AI response into a plain string
+
+COMPONENT 3: Critic Chain
+  - Purpose: Reviews the report and gives a score, strengths, and weaknesses
+  - Input: report (the full report text)
+  - Output: A structured review with Score (X/10), Strengths, Areas to
+            Improve, and a One-line Verdict
+  - The critic is prompted to be "sharp and constructive" and "honest"
+
+COMPONENT 4: Revision Chain
+  - Purpose: Takes the original report + critic feedback + any new research
+             and produces an improved version of the report
+  - Input: topic, report, feedback, additional_research
+  - Output: A revised and improved version of the report
+
+What is LCEL (LangChain Expression Language)?
+  It's a simple way to chain steps together using the pipe (|) operator.
+  Think of it like an assembly line in a factory:
+    Raw Materials --> Machine 1 --> Machine 2 --> Machine 3 --> Finished Product
+    Prompt        --> AI Model  --> Parser     --> Final Text
+
+
+--------------------------------------------------------------------------------
+2.5  main.py (The Main Orchestrator - Runs Everything)
+--------------------------------------------------------------------------------
+
+This is the MAIN file that ties everything together. When you run the project,
+you run THIS file. It coordinates all the agents in a step-by-step flow.
+
+It has 3 helper functions and 1 main function:
+
+HELPER FUNCTION 1: extract_urls(text)
+  - Takes a block of text and finds all URLs (http:// or https://) in it
+  - Cleans up trailing punctuation (periods, commas, etc.)
+  - Removes duplicate URLs
+  - Returns a clean list of unique URLs
+
+HELPER FUNCTION 2: sanitize_filename(topic)
+  - Converts a topic string into a safe filename
+  - Example: "What is AI?" --> "what_is_ai"
+  - Removes special characters, replaces spaces with underscores
+  - Limits to 50 characters
+
+HELPER FUNCTION 3: parse_score(critic_output)
+  - Reads the critic's feedback text and extracts the numeric score
+  - Looks for pattern like "Score: 8/10" using regex
+  - Returns the number (e.g., 8)
+  - If it can't find a score, returns 5 as a default
+
+MAIN FUNCTION: main()
+  - This is where the magic happens! It runs all 6 steps (explained below)
+
+
+================================================================================
+3. HOW THE PROJECT RUNS - COMPLETE STEP BY STEP FLOW
+================================================================================
+
+When you type: python main.py
+
+Here is EXACTLY what happens:
+
+┌─────────────────────────────────────────────────────────────────────┐
+│                        USER INPUT PHASE                            │
+│                                                                     │
+│  The program asks you 3 questions:                                  │
+│    1. "Enter the research topic:" (e.g., "Impact of AI on jobs")   │
+│    2. "Enter target score (1-10):" (default is 8)                  │
+│    3. "Enter maximum revision iterations:" (default is 3)          │
+└─────────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│  STEP 1: GENERATE SEARCH QUERIES                                   │
+│                                                                     │
+│  - The LLM (Llama AI) takes your topic                             │
+│  - It generates 3 different Google-style search queries             │
+│  - Example for topic "Impact of AI on jobs":                       │
+│      1. "artificial intelligence impact on employment 2026"        │
+│      2. "AI automation job displacement statistics"                │
+│      3. "future of work artificial intelligence trends"            │
+│                                                                     │
+│  WHY? Different queries find different information, giving us      │
+│  a broader and more complete picture of the topic.                 │
+└─────────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│  STEP 2: SEARCH THE WEB (using web_search tool)                    │
+│                                                                     │
+│  - For each of the 3 queries:                                      │
+│      → Calls Tavily API to search the internet                     │
+│      → Gets back 5 results per query (15 results total)            │
+│      → Each result has: Title, URL, and a short snippet            │
+│  - All results are combined into one big text block                │
+│                                                                     │
+│  This is like having an assistant do 3 Google searches for you     │
+│  and collecting all the links and summaries.                       │
+└─────────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│  STEP 3: SCRAPE WEB PAGES (using scrape_website tool)              │
+│                                                                     │
+│  - Extracts all URLs found in the search results                   │
+│  - Picks the top 2 most relevant URLs                              │
+│  - For each URL:                                                   │
+│      → Opens the web page                                          │
+│      → Extracts the readable text content                          │
+│      → Saves it as research notes                                  │
+│  - Combines search snippets + scraped full text = all_research     │
+│                                                                     │
+│  WHY only 2 pages? To save time and avoid hitting API rate limits. │
+│  The search snippets already give us a good overview, and 2 full   │
+│  pages give us the deep details we need.                           │
+└─────────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│  STEP 4: WRITE THE INITIAL REPORT (using writer_chain)             │
+│                                                                     │
+│  - Sends the topic + all gathered research to the Writer AI        │
+│  - The Writer creates a structured report with:                    │
+│      → Introduction                                                │
+│      → Key Findings (at least 3 detailed points)                   │
+│      → Conclusion                                                  │
+│      → Sources (list of all URLs)                                  │
+│  - This is the first draft of our report                           │
+└─────────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│  STEP 5: CRITIQUE AND REVISION LOOP                                │
+│                                                                     │
+│  This is the most interesting part! It runs in a LOOP:             │
+│                                                                     │
+│  FOR each iteration (1 to max_iterations):                         │
+│    │                                                               │
+│    ├── 5a. CRITIQUE: Send report to Critic AI                      │
+│    │   → Critic reads the report                                   │
+│    │   → Gives a Score (e.g., 6/10)                                │
+│    │   → Lists Strengths (what's good)                             │
+│    │   → Lists Areas to Improve (what's missing/weak)              │
+│    │   → Gives a One-line Verdict                                  │
+│    │                                                               │
+│    ├── 5b. CHECK SCORE                                             │
+│    │   → If score >= target_score: STOP! Report is good enough!    │
+│    │   → If max iterations reached: STOP! Best effort done.        │
+│    │   → Otherwise: Continue to improve...                         │
+│    │                                                               │
+│    ├── 5c. DECIDE IF MORE RESEARCH IS NEEDED                       │
+│    │   → Ask the LLM: "Based on the critic's feedback, do we      │
+│    │     need to search for more information?"                     │
+│    │   → If YES: Generate a follow-up search query                 │
+│    │     → Search the web again                                    │
+│    │     → Scrape the top result                                   │
+│    │     → Save as additional_research                             │
+│    │   → If NO: Skip this step                                     │
+│    │                                                               │
+│    └── 5d. REVISE: Send everything to Revision AI                  │
+│        → Original report + Critic feedback + New research          │
+│        → Revision AI rewrites and improves the report              │
+│        → This improved version becomes the new "report"            │
+│        → Go back to 5a for the next iteration                      │
+│                                                                     │
+│  EXAMPLE of how the loop works:                                    │
+│    Iteration 1: Score 6/10 → "needs more data" → searches more    │
+│    Iteration 2: Score 8/10 → Target reached! Done!                 │
+└─────────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│  STEP 6: SAVE THE FINAL REPORT                                    │
+│                                                                     │
+│  - Creates a "reports/" folder if it doesn't exist                 │
+│  - Converts the topic to a filename (e.g., "impact_of_ai.md")     │
+│  - Saves the final report as a Markdown (.md) file                 │
+│  - Also appends an "Appendix" section with:                       │
+│      → All critique history from each iteration                    │
+│      → Scores at each stage                                        │
+│  - Prints a success message with the file location                 │
+└─────────────────────────────────────────────────────────────────────┘
+
+
+================================================================================
+4. KEY CONCEPTS EXPLAINED (FOR INTERVIEW / VIVA)
+================================================================================
+
+Q: What is a Multi-Agent System?
+A: A system where multiple AI "agents" (specialized AI programs) work together
+   to complete a complex task. Each agent has a specific role. In our project:
+   - Search Agent finds information on the internet
+   - Scraper Agent reads full web pages
+   - Writer Agent creates reports
+   - Critic Agent reviews reports
+   - Revision Agent improves reports
+
+Q: What is LangChain?
+A: LangChain is a Python framework that makes it easy to build applications
+   using Large Language Models (LLMs). It provides ready-made components like
+   prompt templates, output parsers, and tool integrations so we don't have
+   to write everything from scratch.
+
+Q: What is LCEL (LangChain Expression Language)?
+A: LCEL is a way to chain multiple steps together using the pipe (|) operator.
+   Example: prompt | llm | parser
+   This means: fill the prompt → send to AI → parse the output.
+   It's like connecting pipes in plumbing — data flows from one step to the next.
+
+Q: What is Groq?
+A: Groq is a cloud service that runs AI models very fast. We use their API
+   to run the Llama 3.3 70B model. They provide an OpenAI-compatible API,
+   which means we can use LangChain's ChatOpenAI class to connect to them
+   just by changing the base_url.
+
+Q: What is Llama 3.3 70B?
+A: It's an open-source Large Language Model created by Meta (Facebook).
+   "70B" means it has 70 billion parameters (the numbers the AI uses to
+   understand and generate text). It's one of the best open-source AI models
+   available and can understand and write text at a very high quality.
+
+Q: What is Tavily?
+A: Tavily is an AI-optimized search engine API. Unlike Google, it's designed
+   specifically for AI applications. It returns clean, structured search
+   results that are easy for our code to process.
+
+Q: What is BeautifulSoup?
+A: BeautifulSoup is a Python library for parsing HTML web pages. It lets us
+   extract specific parts of a web page (like the article text) while
+   ignoring navigation menus, ads, scripts, and other noise.
+
+Q: What is the @tool decorator?
+A: In LangChain, @tool is a decorator that converts a regular Python function
+   into a "tool" that an AI agent can understand and call. The function's
+   docstring becomes the tool's description, which tells the AI when and
+   how to use it.
+
+Q: What is a Prompt Template?
+A: A prompt template is a pre-written message format with placeholders.
+   Example: "Write a report about {topic} using {research}"
+   When we call it, we fill in the blanks with actual values.
+   LangChain's ChatPromptTemplate makes this easy.
+
+Q: What is temperature in AI?
+A: Temperature controls how creative/random the AI's responses are.
+   - temperature=0 → Very consistent, factual, deterministic responses
+   - temperature=1 → More creative, varied, sometimes unpredictable
+   We use 0 because we want accurate, reliable research reports.
+
+Q: What is the Context Window?
+A: The maximum amount of text an AI model can process at once. It's measured
+   in "tokens" (roughly 1 token = 3/4 of a word). If we send too much text,
+   the AI will error out. That's why we limit scraped content to 3000 chars.
+
+Q: What is an API Key?
+A: An API key is like a password that identifies you to a web service.
+   Tavily and Groq require API keys so they know who is making requests
+   and can track usage/billing. We store them in the .env file for security.
+
+Q: Why use .env files?
+A: To keep secret keys separate from our code. If we push code to GitHub,
+   the .env file stays on our computer (we add it to .gitignore). This way,
+   our API keys are never exposed publicly.
+
+Q: What is Regex (Regular Expression)?
+A: Regex is a pattern-matching language used to find specific patterns in text.
+   In our project, we use regex to:
+   - Extract URLs from text: re.findall(r'https?://\S+', text)
+   - Parse the critic's score: re.search(r"Score:\s*(\d+)/10", text)
+
+
+================================================================================
+5. HOW TO RUN THE PROJECT
+================================================================================
+
+PREREQUISITES:
+  - Python 3.10 or higher installed
+  - API keys for Tavily and Groq (free tier available for both)
+
+STEP-BY-STEP SETUP:
+
+  1. Open terminal and go to the project folder:
+     cd "Multi agent system"
+
+  2. Create a virtual environment (one-time setup):
+     python -m venv .venv
+
+  3. Activate the virtual environment:
+     On Mac/Linux:   source .venv/bin/activate
+     On Windows:     .venv\Scripts\activate
+
+  4. Install all required libraries:
+     pip install -r requirements.txt
+
+  5. Create a .env file with your API keys:
+     TAVILY_API_KEY=your_tavily_api_key_here
+     GROQ_API_KEY=your_groq_api_key_here
+
+  6. Run the project:
+     python main.py
+
+  7. Follow the prompts:
+     - Enter a research topic (e.g., "Climate change effects on agriculture")
+     - Enter target score (just press Enter for default 8)
+     - Enter max iterations (just press Enter for default 3)
+
+  8. Wait for the system to complete (usually takes 1-2 minutes)
+
+  9. Find your report in the reports/ folder
+
+
+================================================================================
+6. EXAMPLE OUTPUT
+================================================================================
+
+When you run the project, you'll see something like this in the terminal:
+
+  ====================================================
+     Welcome to the Multi-Agent Research System!
+  ====================================================
+  Enter the research topic: Impact of quantum computing on cryptography
+  Enter target score (1-10) [default: 8]:
+  Enter maximum revision iterations [default: 3]:
+
+  [Step 1] Generating search queries for: 'Impact of quantum computing...'
+  Generated queries:
+    1. quantum computing cryptography 2026 forecast
+    2. impact of quantum computing on cryptographic protocols
+    3. quantum computing threats to cryptography by 2026
+
+  [Step 2] Searching the web...
+   -> Searching for: 'quantum computing cryptography 2026 forecast'...
+   -> Searching for: 'impact of quantum computing on cryptographic...'...
+   -> Searching for: 'quantum computing threats to cryptography...'...
+
+  [Step 3] Extracting URLs and scraping top pages...
+  Found 15 URLs. Scraping top 2 sources to gather deeper text...
+   -> Scraping: https://www.polarismarketresearch.com/...
+   -> Scraping: https://www.fortunebusinessinsights.com/...
+
+  [Step 4] Drafting initial research report...
+  Initial draft report created successfully.
+
+  --- Loop Iteration 1 / 2 ---
+  Sending draft to critic...
+
+  [Critic Feedback - Score: 7/10]
+  Score: 7/10
+  Strengths:
+  - Clear introduction to the topic
+  - Good use of market data
+  Areas to Improve:
+  - Lacks technical depth on post-quantum algorithms
+  - Needs more specific examples
+  One line verdict: Good overview but lacks technical depth.
+  ---------------------------------------------
+  Determining if additional web searches are needed...
+   -> Performing follow-up search for: 'lattice-based cryptography...'
+   -> Scraping new source: https://arxiv.org/...
+  Revising report with feedback...
+  Revision complete.
+
+  --- Loop Iteration 2 / 2 ---
+  Sending draft to critic...
+
+  [Critic Feedback - Score: 8/10]
+  Target score of 8/10 reached! Completing task.
+
+  ==============================================
+  Success! Report saved to: /path/to/reports/impact_of_quantum_computing.md
+  Total Iterations: 2
+  Final Score: 8/10
+  ==============================================
+
+
+================================================================================
+7. TECHNOLOGIES AND LIBRARIES USED (SUMMARY TABLE)
+================================================================================
+
+  Technology/Library     | Purpose                    | Used In
+  -----------------------|----------------------------|------------------
+  Python 3.10+           | Programming language       | All files
+  LangChain              | AI application framework   | agents.py
+  LangChain-OpenAI       | Connect to OpenAI/Groq API | agents.py
+  Groq Cloud             | Runs Llama AI model (fast) | agents.py
+  Llama 3.3 70B          | The AI brain (LLM)         | agents.py
+  Tavily Python          | Internet search API        | tools.py
+  BeautifulSoup4         | Web page text extraction   | tools.py
+  Requests               | HTTP requests to websites  | tools.py
+  python-dotenv          | Load .env API keys         | all files
+  Rich                   | Pretty terminal output     | tools.py
+  Regex (re module)      | Pattern matching in text   | main.py
+
+
+================================================================================
+8. PROJECT FLOW DIAGRAM (SIMPLE)
+================================================================================
+
+  User enters topic
+       |
+       v
+  LLM generates 3 search queries
+       |
+       v
+  Tavily searches the web (3 queries x 5 results = 15 results)
+       |
+       v
+  BeautifulSoup scrapes top 2 web pages for full text
+       |
+       v
+  Writer AI creates first draft report
+       |
+       v
+  ┌──> Critic AI reviews and scores the report
+  |         |
+  |    Score >= Target? ──YES──> Save report to reports/ folder ──> DONE!
+  |         |
+  |        NO
+  |         |
+  |    Need more research? ──YES──> Search + Scrape again
+  |         |                              |
+  |         └──────────────────────────────┘
+  |         |
+  |    Revision AI improves the report
+  |         |
+  └─────────┘  (loop back to critic)
+
+
+================================================================================
+                              END OF DOCUMENT
+================================================================================
